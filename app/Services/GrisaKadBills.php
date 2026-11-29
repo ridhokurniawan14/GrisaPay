@@ -104,7 +104,12 @@ final class GrisaKadBills
             ->map(function ($e) use ($year): array {
                 $d = $this->forStudent($e->student, $year);
 
-                return ['student' => $d['student'], 'status' => $d['status'], 'total' => $d['total']];
+                return [
+                    'student' => $d['student'], 'status' => $d['status'], 'total' => $d['total'],
+                    // hanya kategori yang masih ada sisa — untuk isi pesan WA wali kelas
+                    'owed' => collect($d['categories'])->where('remaining', '>', 0)
+                        ->map(fn ($c) => ['label' => $c['label'], 'remaining' => $c['remaining']])->values()->all(),
+                ];
             })->values()->all();
     }
 
