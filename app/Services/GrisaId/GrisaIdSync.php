@@ -21,9 +21,7 @@ final class GrisaIdSync
 {
     private const CHUNK = 300;
 
-    public function __construct(private readonly GrisaIdClient $client)
-    {
-    }
+    public function __construct(private readonly GrisaIdClient $client) {}
 
     /** @return array<string, int> jumlah baris salinan lokal setelah sinkronisasi */
     public function run(): array
@@ -33,7 +31,7 @@ final class GrisaIdSync
 
         DB::transaction(function () use ($years, $now): void {
             AcademicYear::upsert(
-                array_map(fn (array $year): array => GrisaIdMapper::academicYear($year, $now), $years),
+                array_map(fn(array $year): array => GrisaIdMapper::academicYear($year, $now), $years),
                 ['grisaid_id'],
                 ['code', 'name', 'start_date', 'end_date', 'is_active', 'updated_at'],
             );
@@ -76,7 +74,7 @@ final class GrisaIdSync
             $classRows = GrisaIdMapper::classroomRows($classes, $students, $yearId, $now);
 
             foreach (array_chunk(array_values($classRows), self::CHUNK) as $chunk) {
-                Classroom::upsert($chunk, ['grisaid_id'], ['academic_year_id', 'grade', 'name', 'group_no', 'major_code', 'major_name', 'updated_at']);
+                Classroom::upsert($chunk, ['grisaid_id'], ['academic_year_id', 'grade', 'name', 'group_no', 'major_code', 'major_name', 'homeroom_name', 'updated_at']);
             }
 
             $classroomIds = $classRows === []
@@ -84,7 +82,7 @@ final class GrisaIdSync
                 : Classroom::query()->whereIn('grisaid_id', array_keys($classRows))->pluck('id', 'grisaid_id')->all();
 
             // 2. Siswa
-            $studentRows = array_map(fn (array $student): array => GrisaIdMapper::student($student, $now), $students);
+            $studentRows = array_map(fn(array $student): array => GrisaIdMapper::student($student, $now), $students);
 
             foreach (array_chunk($studentRows, self::CHUNK) as $chunk) {
                 Student::upsert($chunk, ['grisaid_id'], ['nisn', 'nis', 'name', 'gender', 'phone', 'entry_year', 'status', 'grisaid_updated_at', 'grisaid_deleted_at', 'updated_at']);
@@ -110,7 +108,7 @@ final class GrisaIdSync
 
                 StudentEnrollment::query()
                     ->where('academic_year_id', $yearId)
-                    ->when($keep !== [], fn ($query) => $query->whereNotIn('student_id', $keep))
+                    ->when($keep !== [], fn($query) => $query->whereNotIn('student_id', $keep))
                     ->delete();
             }
 

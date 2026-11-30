@@ -81,6 +81,15 @@ class FeeComponentResource extends Resource
                 ->prefix('Rp')
                 ->required()
                 ->helperText('Mengubah atau menghapus tarif TIDAK mengubah tagihan yang sudah dibuat. Hanya tagihan baru yang memakainya.'),
+            TextInput::make('installments')
+                ->label('Cicilan (bulan)')
+                ->numeric()
+                ->integer()
+                ->minValue(1)
+                ->maxValue(12)
+                ->default(1)
+                ->required()
+                ->helperText('Dipakai pembayaran otomatis (zigzag) untuk kategori Pengembangan, Personal, PSM: nominal dibagi sekian bulan mulai Juli. Kategori lain isi 1.'),
             TextInput::make('sort_order')
                 ->label('Urutan')
                 ->numeric()
@@ -109,6 +118,7 @@ class FeeComponentResource extends Resource
                     ->formatStateUsing(fn($state): string => 'Rp ' . number_format((int) $state, 0, ',', '.'))
                     ->alignEnd()
                     ->sortable(),
+                TextColumn::make('installments')->label('Cicilan')->formatStateUsing(fn($state): string => (int) $state > 1 ? "{$state} bln" : '-')->alignEnd(),
                 TextColumn::make('sort_order')->label('Urutan')->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([

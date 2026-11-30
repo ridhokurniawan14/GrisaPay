@@ -52,7 +52,7 @@ final class DiscountService
         $this->log($discount, $by, 'Diskon diajukan');
 
         if ($notify) {
-            DB::afterCommit(fn () => PendingNotifier::discountsRequested(1, $discount->type->name, $by));
+            DB::afterCommit(fn() => PendingNotifier::discountsRequested(1, $discount->type->name, $by));
         }
 
         return $discount;
@@ -125,7 +125,7 @@ final class DiscountService
 
         if ($created > 0) {
             $typeName = \App\Models\DiscountType::query()->whereKey($data['discount_type_id'])->value('name') ?? 'Diskon';
-            DB::afterCommit(fn () => PendingNotifier::discountsRequested($created, $typeName, $by));
+            DB::afterCommit(fn() => PendingNotifier::discountsRequested($created, $typeName, $by));
         }
 
         return ['created' => $created, 'skipped' => $skipped];
@@ -143,13 +143,24 @@ final class DiscountService
             $items = $this->targetItems($locked);
             $paid = BillSummary::paidByItem($items->pluck('id')->all());
 
-            $bases = [];
-
+            // Diskon persen dihitung dari tagihan bersih (nilai item dikurangi diskon sebelumnya), BUKAN dari sisa setelah
+            // pembayaran: PSM 1.000.000 diskon 50% = 500.000 walau sebagian sudah dibayar; diskon kedua 50% = 250.000.
+            // Potongan tidak boleh melebihi yang belum dibayar. Diskon nominal memotong sisa yang belum dibayar.
+            $nets = [];
+            $caps = [];
             foreach ($items as $item) {
-                $bases[$item->id] = max(0, (int) $item->amount - (int) $item->discount_amount - (int) ($paid[$item->id] ?? 0));
+                $net = max(0, (int) $item->amount - (int) $item->discount_amount);
+                $nets[$item->id] = $net;
+                $caps[$item->id] = max(0, $net - (int) ($paid[$item->id] ?? 0));
             }
-
-            $allocation = DiscountCalculator::allocate($bases, $locked->mode, $locked->value);
+            $percent = $locked->mode === Discount::MODE_PERCENT;
+            $allocation = DiscountCalculator::allocate($percent ? $nets : $caps, $locked->mode, $locked->value);
+            if ($percent) {
+                foreach ($allocation as $itemId => $cut) {
+                    $allocation[$itemId] = min($cut, $caps[$itemId] ?? 0);
+                }
+                $allocation = array_filter($allocation, fn(int $cut): bool => $cut > 0);
+            }
 
             if ($allocation === []) {
                 throw new DomainException('Tidak ada nilai yang bisa dipotong (sudah lunas atau sudah terdiskon penuh).');
@@ -169,7 +180,7 @@ final class DiscountService
                 'decision_note' => $note,
             ]);
 
-            $this->log($locked, $by, 'Diskon disetujui', ['potongan' => 'Rp '.number_format(array_sum($allocation), 0, ',', '.')]);
+            $this->log($locked, $by, 'Diskon disetujui', ['potongan' => 'Rp ' . number_format(array_sum($allocation), 0, ',', '.')]);
 
             return $locked;
         });

@@ -8,7 +8,6 @@ use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
-use PhpOffice\PhpSpreadsheet\Style\Conditional;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -30,8 +29,8 @@ final class GroupedExcelReport
         $cols = $report->columns();
         $n = count($cols);
         $last = Coordinate::stringFromColumnIndex($n);
-        $primary = 'FF'.strtoupper(ltrim($brand['color'], '#'));
-        $onPrimary = 'FF'.strtoupper(ltrim(ReportBrand::textOn($brand['color']), '#'));
+        $primary = 'FF' . strtoupper(ltrim($brand['color'], '#'));
+        $onPrimary = 'FF' . strtoupper(ltrim(ReportBrand::textOn($brand['color']), '#'));
         $center = Alignment::HORIZONTAL_CENTER;
 
         // Kop
@@ -70,7 +69,7 @@ final class GroupedExcelReport
         $i = 0;
 
         $put = function (int $col, int $r, string $text) use ($ws): void {
-            $ws->setCellValue(Coordinate::stringFromColumnIndex($col).$r, mb_strtoupper($text));
+            $ws->setCellValue(Coordinate::stringFromColumnIndex($col) . $r, mb_strtoupper($text));
         };
 
         foreach ($report->lead as $c) {
@@ -96,7 +95,7 @@ final class GroupedExcelReport
             }
 
             $put($from, $h1, $g['label']);
-            $ws->mergeCells(Coordinate::stringFromColumnIndex($from).$h1.':'.Coordinate::stringFromColumnIndex($from + $count - 1).$h1);
+            $ws->mergeCells(Coordinate::stringFromColumnIndex($from) . $h1 . ':' . Coordinate::stringFromColumnIndex($from + $count - 1) . $h1);
 
             foreach ($g['columns'] as $c) {
                 $i++;
@@ -122,7 +121,7 @@ final class GroupedExcelReport
             $row++;
 
             foreach ($cols as $k => $c) {
-                $coord = Coordinate::stringFromColumnIndex($k + 1).$row;
+                $coord = Coordinate::stringFromColumnIndex($k + 1) . $row;
                 $v = $data[$c['key']] ?? null;
 
                 if (($c['type'] ?? 'text') === 'text') {
@@ -146,15 +145,33 @@ final class GroupedExcelReport
                 }
 
                 $style->getAlignment()
-                    ->setHorizontal($c['align'] ?? match ($type) { 'money' => 'right', 'int' => 'center', default => 'left' })
+                    ->setHorizontal($c['align'] ?? match ($type) {
+                        'money' => 'right',
+                        'int' => 'center',
+                        default => 'left'
+                    })
                     ->setVertical(Alignment::VERTICAL_CENTER);
             }
 
-            $zebra = new Conditional();
-            $zebra->setConditionType(Conditional::CONDITION_EXPRESSION)->addCondition('MOD(ROW()-'.$firstData.',2)=1');
-            $zebra->getStyle()->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFF3F4F6');
-            $zebra->getStyle()->getFill()->getEndColor()->setARGB('FFF3F4F6');
-            $ws->getStyle("A{$firstData}:{$last}{$lastData}")->setConditionalStyles([$zebra]);
+            // Belang-belang per kelompok tanggal (baris ber-_span = awal kelompok); tanpa _span = per baris.
+            $spanMode = isset($report->rows[0]['_span']);
+            $r = $firstData;
+            $groupNo = 0;
+            foreach ($report->rows as $data) {
+                $span = (int) ($data['_span'] ?? 0);
+                if (! $spanMode || $span > 0) {
+                    $groupNo++;
+                    $size = max(1, $span);
+                    if ($groupNo % 2 === 0) {
+                        $ws->getStyle("A{$r}:{$last}" . ($r + $size - 1))->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFF3F4F6');
+                    }
+                    if ($span > 1) {
+                        $ws->mergeCells("A{$r}:A" . ($r + $span - 1));
+                        $ws->getStyle("A{$r}")->getAlignment()->setVertical(Alignment::VERTICAL_CENTER)->setHorizontal($center);
+                    }
+                }
+                $r++;
+            }
         }
 
         // Total
@@ -165,7 +182,7 @@ final class GroupedExcelReport
 
             foreach ($cols as $k => $c) {
                 if (isset($totals[$c['key']])) {
-                    $coord = Coordinate::stringFromColumnIndex($k + 1).$row;
+                    $coord = Coordinate::stringFromColumnIndex($k + 1) . $row;
                     $ws->setCellValueExplicit($coord, $totals[$c['key']], DataType::TYPE_NUMERIC);
                     $ws->getStyle($coord)->getNumberFormat()->setFormatCode(self::MONEY);
                     $ws->getStyle($coord)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
@@ -186,14 +203,14 @@ final class GroupedExcelReport
             ->setBorderStyle(Border::BORDER_THIN)->getColor()->setARGB('FFD1D5DB');
 
         // Baris tanggal & keterangan tetap terlihat saat digeser ke kanan.
-        $ws->freezePane('C'.($h2 + 1));
+        $ws->freezePane('C' . ($h2 + 1));
 
         // Tanda tangan
         if ($report->signers !== []) {
             $row += 2;
             $count = count($report->signers);
             $seg = max(1, intdiv($n, $count));
-            $city = trim($brand['city'].', '.($meta['generated_date'] ?? ''), ', ');
+            $city = trim($brand['city'] . ', ' . ($meta['generated_date'] ?? ''), ', ');
             $dateRow = $row;
             $roleRow = $row + 1;
             $nameRow = $row + 5;
@@ -211,7 +228,7 @@ final class GroupedExcelReport
                 $ws->setCellValue("{$a}{$nameRow}", $sg['name'] !== '' ? $sg['name'] : '............................');
 
                 if (($sg['nip'] ?? '') !== '') {
-                    $ws->setCellValue("{$a}{$nipRow}", 'NIP. '.$sg['nip']);
+                    $ws->setCellValue("{$a}{$nipRow}", 'NIP. ' . $sg['nip']);
                 }
 
                 foreach ([$dateRow, $roleRow, $nameRow, $nipRow] as $r) {
@@ -234,12 +251,12 @@ final class GroupedExcelReport
         $setup->setFitToPage(true)->setFitToWidth(1)->setFitToHeight(0);
         $setup->setRowsToRepeatAtTopByStartAndEnd($h1, $h2);
         $ws->getPageMargins()->setTop(0.5)->setBottom(0.6)->setLeft(0.4)->setRight(0.4);
-        $ws->getHeaderFooter()->setOddFooter('&L&8'.$brand['name'].'&R&8Halaman &P dari &N');
+        $ws->getHeaderFooter()->setOddFooter('&L&8' . $brand['name'] . '&R&8Halaman &P dari &N');
         $ws->setShowGridlines(false);
 
         return response()->streamDownload(function () use ($ss): void {
             (new Xlsx($ss))->save('php://output');
-        }, $report->filename.'.xlsx', [
+        }, $report->filename . '.xlsx', [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
     }

@@ -62,6 +62,7 @@ final class GrisaKadBills
             'status' => $categories === [] ? 'tidak_ada_tagihan' : $this->status($t['bill'] - $t['discount'], $t['paid'], $t['remaining']),
             'categories' => $categories,
             'total' => $this->amounts($t),
+            'last_paid_at' => Payment::query()->where('student_id', $student->id)->where('status', Payment::PAID)->max('paid_at'),
             'as_of' => now()->toIso8601String(),
         ];
     }
@@ -75,21 +76,31 @@ final class GrisaKadBills
     {
         return Payment::query()
             ->where('student_id', $student->id)
-            ->whereIn('status', [Payment::PAID, Payment::PENDING])
-            ->with(['allocations.billItem', 'academicYear'])
+            // sah + menunggu verifikasi, serta transfer yang ditolak dalam 30 hari terakhir (agar siswa tahu hasilnya)
+            ->where(fn($q) => $q->whereIn('status', [Payment::PAID, Payment::PENDING])
+                ->orWhere(fn($r) => $r->where('status', Payment::REJECTED)->where('verified_at', '>=', now()->subDays(30))))
+            ->with(['allocations.billItem.category', 'academicYear'])
             ->orderByDesc('paid_at')->orderByDesc('id')
             ->limit($limit)
             ->get()
-            ->map(fn (Payment $p): array => [
+            ->map(fn(Payment $p): array => [
+                'ref' => 'p' . $p->id, // penanda stabil untuk notifikasi di GrisaKAD
                 'receipt_no' => $p->receipt_no ?: null,
                 'paid_at' => $p->paid_at?->toIso8601String(),
                 'method' => $p->method,
                 'method_label' => $p->methodText(),
                 'amount' => (int) $p->amount,
-                'status' => $p->status === Payment::PAID ? 'sah' : 'menunggu',
+                'status' => match ($p->status) {
+                    Payment::PAID => 'sah',
+                    Payment::PENDING => 'menunggu',
+                    default => 'ditolak',
+                },
+                'reason' => $p->status === Payment::REJECTED ? ($p->reject_reason ?: null) : null,
                 'academic_year' => $p->academicYear?->code,
+                // dikelompokkan per kategori (Personal, Insidental, PSM…), tanpa rincian item
                 'items' => $p->allocations
-                    ->map(fn ($a): array => ['label' => (string) ($a->billItem?->name ?? 'Pembayaran'), 'amount' => (int) $a->amount])
+                    ->groupBy(fn($a): string => (string) ($a->billItem?->category?->receipt_label ?? $a->billItem?->name ?? 'Pembayaran'))
+                    ->map(fn($rows, $label): array => ['label' => (string) $label, 'amount' => (int) $rows->sum('amount')])
                     ->values()->all(),
             ])->values()->all();
     }
@@ -100,15 +111,18 @@ final class GrisaKadBills
         return StudentEnrollment::query()
             ->where('classroom_id', $classroomId)->where('academic_year_id', $year->id)->where('status', 'aktif')
             ->with('student')->get()
-            ->sortBy(fn ($e) => $e->student->name)
+            ->sortBy(fn($e) => $e->student->name)
             ->map(function ($e) use ($year): array {
                 $d = $this->forStudent($e->student, $year);
 
                 return [
-                    'student' => $d['student'], 'status' => $d['status'], 'total' => $d['total'],
+                    'student' => $d['student'],
+                    'status' => $d['status'],
+                    'total' => $d['total'],
+                    'last_paid_at' => $d['last_paid_at'] ?? null,
                     // hanya kategori yang masih ada sisa — untuk isi pesan WA wali kelas
                     'owed' => collect($d['categories'])->where('remaining', '>', 0)
-                        ->map(fn ($c) => ['label' => $c['label'], 'remaining' => $c['remaining']])->values()->all(),
+                        ->map(fn($c) => ['label' => $c['label'], 'remaining' => $c['remaining']])->values()->all(),
                 ];
             })->values()->all();
     }

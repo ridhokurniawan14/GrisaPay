@@ -555,7 +555,8 @@
                                 <div class="ks-stat"><small>Total
                                         tagihan</small><b>{{ $rp($summary['total']['bill']) }}</b></div>
                                 <div class="ks-stat">
-                                    <small>Diskon</small><b>{{ $rp($summary['total']['discount']) }}</b></div>
+                                    <small>Diskon</small><b>{{ $rp($summary['total']['discount']) }}</b>
+                                </div>
                                 <div class="ks-stat"><small>Dibayar</small><b
                                         class="ks-ok">{{ $rp($summary['total']['paid']) }}</b></div>
                                 <div class="ks-stat"><small>Sisa</small><b
@@ -603,36 +604,70 @@
                                 verifikasi bendahara. Struk dicetak setelah diverifikasi.</div>
                         @endif
 
-                        <label class="ks-label">Dibayarkan untuk</label>
-                        <select class="ks-input" wire:model.live="focus">
-                            <option value="">Otomatis (tunggakan dulu, lalu urutan tertua)</option>
-                            @foreach ($this->focusOptions as $group)
-                                <optgroup label="{{ $group['label'] }}">
-                                    <option value="{{ $group['all']['value'] }}">{{ $group['all']['label'] }}
-                                    </option>
-                                    @foreach ($group['items'] as $item)
-                                        <option value="{{ $item['value'] }}">&bull; {{ $item['label'] }}</option>
+                        <label class="ks-label">Cara pembagian</label>
+                        <div class="ks-seg">
+                            <button type="button" class="{{ $mode === 'auto' ? 'on' : '' }}"
+                                wire:click="$set('mode', 'auto')">Otomatis</button>
+                            <button type="button" class="{{ $mode === 'manual' ? 'on' : '' }}"
+                                wire:click="$set('mode', 'manual')">Manual per rincian</button>
+                        </div>
+
+                        @if ($mode === 'auto')
+                            <div class="ks-muted" style="margin-top:.375rem; font-size:.8125rem;">Urutan: tunggakan
+                                sebelumnya, lalu Insidental sampai lunas, lalu cicilan bulanan bergantian (Pengembangan,
+                                PSM, Personal) mulai bulan Juli.</div>
+
+                            <label class="ks-label">Jumlah dibayar <span class="ks-muted">(maks.
+                                    {{ $rp($this->max) }})</span></label>
+                            <div class="ks-money">
+                                <span>Rp</span>
+                                <input type="text" inputmode="numeric" autocomplete="off" placeholder="0"
+                                    class="ks-input ks-input-lg {{ $this->amountError ? 'ks-input-err' : '' }}" x-data
+                                    x-mask:dynamic="$money($input, ',', '.', 0)"
+                                    wire:model.live.debounce.250ms="amount">
+                            </div>
+                        @else
+                            <div class="ks-muted" style="margin-top:.375rem; font-size:.8125rem;">Isi nominal pada
+                                rincian yang dibayar. Satu transaksi boleh untuk beberapa rincian.</div>
+
+                            <table class="ks-table" style="margin-top:.5rem;">
+                                <thead>
+                                    <tr>
+                                        <th>Rincian</th>
+                                        <th>Sisa</th>
+                                        <th>Dibayar</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach ($this->manualRows as $mr)
+                                        <tr wire:key="m{{ $mr['id'] }}">
+                                            <td>
+                                                {{ $mr['name'] }}<br>
+                                                <span class="ks-muted"
+                                                    style="font-size:.75rem;">{{ $mr['carry'] ? 'Tunggakan · TA ' . $mr['year'] : $mr['category'] }}</span>
+                                            </td>
+                                            <td>{{ $rp($mr['remaining']) }}</td>
+                                            <td style="min-width:8rem;">
+                                                <input type="text" inputmode="numeric" autocomplete="off"
+                                                    placeholder="0" class="ks-input" style="text-align:right;" x-data
+                                                    x-mask:dynamic="$money($input, ',', '.', 0)"
+                                                    wire:model.live.debounce.400ms="manual.{{ $mr['id'] }}">
+                                            </td>
+                                            <td>
+                                                <button type="button" class="ks-btn ks-btn-sm"
+                                                    wire:click="fillRow({{ $mr['id'] }})">Penuh</button>
+                                            </td>
+                                        </tr>
                                     @endforeach
-                                </optgroup>
-                            @endforeach
-                        </select>
-                        @if (str_starts_with($focus, 'item:'))
-                            <div class="ks-muted" style="margin-top:.25rem; font-size:.8125rem;">Pembayaran hanya
-                                untuk rincian yang dipilih.</div>
-                        @elseif ($focus === '')
-                            <div class="ks-muted" style="margin-top:.25rem; font-size:.8125rem;">Tanpa pilihan, uang
-                                dibagi ke tagihan tertua lebih dulu (urutan kategori dan rincian).</div>
+                                </tbody>
+                            </table>
+
+                            <div class="ks-row" style="margin-top:.5rem; font-size:1.125rem;">
+                                <span>Total dibayar</span><b>{{ $rp($this->amountInt) }}</b>
+                            </div>
                         @endif
 
-                        <label class="ks-label">Jumlah dibayar <span class="ks-muted">(maks.
-                                {{ $rp($this->max) }})</span>
-                        </label>
-                        <div class="ks-money">
-                            <span>Rp</span>
-                            <input type="text" inputmode="numeric" autocomplete="off" placeholder="0"
-                                class="ks-input ks-input-lg {{ $this->amountError ? 'ks-input-err' : '' }}" x-data
-                                x-mask:dynamic="$money($input, ',', '.', 0)" wire:model.live.debounce.250ms="amount">
-                        </div>
                         @if ($this->amountError)
                             <div class="ks-err">{{ $this->amountError }}</div>
                         @endif
@@ -715,7 +750,12 @@
                                     DIBAGI KE</div>
                                 @foreach ($this->preview['rows'] as $p)
                                     <div class="ks-row">
-                                        <span>{{ $p['label'] }}</span><b>{{ $rp($p['amount']) }}</b></div>
+                                        <span>{{ $p['label'] }}@if (!empty($p['months']))
+                                                <span class="ks-muted" style="font-size:.75rem;"> ·
+                                                    {{ $p['months'] }}</span>
+                                            @endif
+                                        </span><b>{{ $rp($p['amount']) }}</b>
+                                    </div>
                                 @endforeach
                             </div>
                         @endif

@@ -18,7 +18,7 @@ final class GrisaIdMapper
         return [
             'grisaid_id' => (string) $year['id'],
             'code' => (string) $year['code'],
-            'name' => (string) ($year['name'] ?? 'Tahun Ajaran '.$year['code']),
+            'name' => (string) ($year['name'] ?? 'Tahun Ajaran ' . $year['code']),
             'start_date' => (string) $year['start_date'],
             'end_date' => (string) $year['end_date'],
             'is_active' => (bool) ($year['is_active'] ?? false),
@@ -38,6 +38,7 @@ final class GrisaIdMapper
             'group_no' => isset($classroom['group_no']) ? (int) $classroom['group_no'] : null,
             'major_code' => self::nullable($classroom['major']['code'] ?? null),
             'major_name' => self::nullable($classroom['major']['name'] ?? null),
+            'homeroom_name' => self::nullable($classroom['homeroom_teacher'] ?? null),
             'created_at' => $now,
             'updated_at' => $now,
         ];

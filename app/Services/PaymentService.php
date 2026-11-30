@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\DB;
  *  tunai            -> langsung sah (alokasi + nomor kwitansi)
  *  transfer / QRIS  -> menunggu -> (verifikasi bendahara) sah | ditolak
  *  sah              -> (ajukan void -> ACC bendahara) void
- * Uang selalu dibagi ke tagihan TERTUA dulu. Kelebihan bayar ditolak (tidak ada saldo/titipan).
+ * Pembagian: OTOMATIS (tunggakan -> kategori wajib -> zigzag per bulan, lihat PaymentPlanner) atau MANUAL per rincian. Kelebihan bayar ditolak (tidak ada saldo/titipan).
  */
 final class PaymentService
 {
@@ -37,6 +37,7 @@ final class PaymentService
         return DB::transaction(function () use ($data, $amount, $by): Payment {
             $student = Student::query()->lockForUpdate()->findOrFail($data['student_id']);
             $focus = $data['focus'] ?? null;
+            $plan = ($data['mode'] ?? 'auto') === 'manual' ? array_filter(array_map('intval', (array) ($data['plan'] ?? [])), fn (int $v): bool => $v > 0) : null;
             $key = $this->clean($data['idempotency_key'] ?? null);
 
             // Pengiriman yang sama (klik ganda, koneksi putus lalu kirim ulang) mengembalikan pembayaran yang sudah ada.
@@ -46,7 +47,7 @@ final class PaymentService
 
             $shift = app(CashShiftService::class)->requireOpen($by);
 
-            $this->assertFits($student, $focus, $amount);
+            $this->assertFits($student, $focus, $amount, $plan);
 
             $payment = Payment::query()->create([
                 'idempotency_key' => $key,
@@ -56,6 +57,7 @@ final class PaymentService
                 'method' => $data['method'],
                 'amount' => $amount,
                 'focus' => $focus ?: null,
+                'plan' => $plan ? json_encode($plan) : null, // pembagian manual dari kasir (id rincian => nominal)
                 'reference' => $this->clean($data['reference'] ?? null),
                 'payer_name' => $this->clean($data['payer_name'] ?? null),
                 'note' => $this->clean($data['note'] ?? null),
@@ -196,7 +198,7 @@ final class PaymentService
     /**
      * Sama seperti outstanding(), lengkap dengan label struk (Tunggakan Sebelumnya / nama kategori).
      *
-     * @return list<array{id: int, remaining: int, label: string, name: string, year: string, carry: bool, current: bool, category_id: int, category: string}>
+     * @return list<array{id: int, remaining: int, label: string, name: string, year: string, carry: bool, current: bool, category_id: int, category: string, code: string, zigzag: bool, net: int, installments: int}>
      */
     public function outstandingDetail(Student $student, ?string $focus = null): array
     {
@@ -207,8 +209,13 @@ final class PaymentService
             ->join('bills', 'bills.id', '=', 'bill_items.bill_id')
             ->join('academic_years', 'academic_years.id', '=', 'bills.academic_year_id')
             ->join('fee_categories', 'fee_categories.id', '=', 'bill_items.fee_category_id')
+            ->leftJoin('fee_components', 'fee_components.id', '=', 'bill_items.fee_component_id')
             ->where('bills.student_id', $student->id)
-            ->select('bill_items.*', 'academic_years.start_date as ay_start', 'bills.academic_year_id as ay_id', 'fee_categories.receipt_label as cat_label', 'academic_years.code as ay_code')
+            ->select(
+                'bill_items.*', 'academic_years.start_date as ay_start', 'bills.academic_year_id as ay_id', 'bills.grade as bill_grade',
+                'fee_categories.receipt_label as cat_label', 'fee_categories.code as cat_code', 'fee_categories.zigzag as cat_zigzag',
+                'fee_components.installments as comp_installments', 'academic_years.code as ay_code',
+            )
             ->orderBy('academic_years.start_date')
             ->orderBy('fee_categories.sort_order')
             ->orderBy('bill_items.sort_order')
@@ -244,6 +251,13 @@ final class PaymentService
                     'current' => $current !== null && (int) $item->ay_id === $current->id,
                     'category_id' => (int) $item->fee_category_id,
                     'category' => (string) $item->cat_label,
+                    // untuk pembagian otomatis (zigzag per bulan)
+                    'code' => (string) $item->cat_code,
+                    'zigzag' => (bool) $item->cat_zigzag,
+                    'net' => max(0, (int) $item->amount - (int) $item->discount_amount),
+                    'installments' => $item->comp_installments !== null
+                        ? max(1, (int) $item->comp_installments)
+                        : PaymentPlanner::defaultInstallments((string) $item->cat_code, (int) $item->bill_grade),
                 ];
             }
         }
@@ -252,31 +266,82 @@ final class PaymentService
     }
 
     /**
-     * Pratinjau pembagian uang untuk layar kasir.
+     * Rencana pembagian uang. Otomatis: tunggakan -> kategori wajib -> zigzag per bulan.
+     * Manual: sesuai nominal per rincian yang diisi kasir. $focus (lama) hanya untuk pembayaran lama yang masih menunggu.
      *
-     * @return array{rows: list<array{label: string, amount: int}>, leftover: int, max: int}
+     * @param  array<int, int>  $manual  id rincian => nominal
+     * @return array{allocations: array<int,int>, leftover: int, months: array<int, list<array{m:int, amount:int, full:bool}>>, error: ?string}
      */
-    public function preview(Student $student, ?string $focus, int $amount): array
+    public function plan(Student $student, int $amount, ?string $focus = null, ?array $manual = null): array
+    {
+        if ($manual !== null) {
+            $r = PaymentPlanner::manual($manual, $this->outstanding($student, null), $amount);
+
+            return $r + ['months' => []];
+        }
+
+        if ($focus) {
+            $r = PaymentAllocator::allocate($this->outstanding($student, $focus), $amount);
+
+            return $r + ['months' => [], 'error' => null];
+        }
+
+        return PaymentPlanner::auto($this->outstandingDetail($student, null), $amount) + ['error' => null];
+    }
+
+    /**
+     * Pratinjau pembagian uang untuk layar kasir (per kategori, dengan keterangan bulan untuk cicilan).
+     *
+     * @param  array<int, int>|null  $manual
+     * @return array{rows: list<array{label: string, amount: int, months: ?string}>, leftover: int, max: int, error: ?string}
+     */
+    public function preview(Student $student, ?string $focus, int $amount, ?array $manual = null): array
     {
         $detail = $this->outstandingDetail($student, $focus ?: null);
         $labels = array_column($detail, 'label', 'id');
-        $plan = PaymentAllocator::allocate(array_column($detail, 'remaining', 'id'), $amount);
+        $plan = $this->plan($student, $amount, $focus, $manual);
 
         $rows = [];
+        $months = [];
 
         foreach ($plan['allocations'] as $id => $part) {
-            $label = $labels[$id];
+            $label = $labels[$id] ?? 'Pembayaran';
             $rows[$label] = ($rows[$label] ?? 0) + $part;
+
+            if (! empty($plan['months'][$id])) {
+                $months[$label] = trim(($months[$label] ?? '').' '.self::monthsText($plan['months'][$id]));
+            }
         }
 
         return [
-            'rows' => array_map(fn (string $l, int $a): array => ['label' => $l, 'amount' => $a], array_keys($rows), array_values($rows)),
+            'rows' => array_map(fn (string $l, int $a): array => ['label' => $l, 'amount' => $a, 'months' => $months[$l] ?? null], array_keys($rows), array_values($rows)),
             'leftover' => $plan['leftover'],
             'max' => (int) array_sum(array_column($detail, 'remaining')),
+            'error' => $plan['error'],
         ];
     }
 
-    private function assertFits(Student $student, ?string $focus, int $amount): void
+    /** "Juli–September" atau "Juli, Agustus (sebagian)". @param list<array{m:int, amount:int, full:bool}> $entries */
+    private static function monthsText(array $entries): string
+    {
+        $name = fn (array $e): string => PaymentPlanner::MONTHS[($e['m'] - 1) % 12];
+        $full = array_values(array_filter($entries, fn (array $e): bool => $e['full']));
+        $part = array_values(array_filter($entries, fn (array $e): bool => ! $e['full']));
+
+        $text = match (true) {
+            count($full) > 2 => $name($full[0]).'–'.$name($full[count($full) - 1]),
+            default => implode(', ', array_map($name, $full)),
+        };
+
+        foreach ($part as $e) {
+            $text .= ($text !== '' ? ', ' : '').$name($e).' (sebagian)';
+        }
+
+        return $text;
+    }
+
+    /** @param array<int,int>|null $plan pembagian manual */
+    private function assertFits(Student $student, ?string $focus, int $amount, ?array $plan = null): void
     {
         $total = $this->outstandingTotal($student, $focus ?: null);
 
@@ -287,13 +352,26 @@ final class PaymentService
         if ($amount > $total) {
             throw new DomainException('Jumlah melebihi sisa tagihan (Rp '.number_format($total, 0, ',', '.').'). Kelebihan bayar tidak diterima.');
         }
+
+        if ($plan !== null) {
+            $check = PaymentPlanner::manual($plan, $this->outstanding($student, null), $amount);
+
+            if ($check['error'] !== null) {
+                throw new DomainException($check['error']);
+            }
+        }
     }
 
     /** Membagi uang ke item, memberi nomor kwitansi, dan menjadikan pembayaran Sah. Dipanggil di dalam transaksi. */
     private function finalize(Payment $payment, User $by): void
     {
         $student = Student::query()->findOrFail($payment->student_id);
-        $plan = PaymentAllocator::allocate($this->outstanding($student, $payment->focus), $payment->amount);
+        $manual = $payment->plan ? array_map('intval', (array) json_decode((string) $payment->plan, true)) : null;
+        $plan = $this->plan($student, (int) $payment->amount, $payment->focus, $manual);
+
+        if (($plan['error'] ?? null) !== null) {
+            throw new DomainException($plan['error'].' (tagihan berubah sejak dicatat)');
+        }
 
         if ($plan['leftover'] > 0 || $plan['allocations'] === []) {
             throw new DomainException('Jumlah melebihi sisa tagihan saat ini (tagihan berubah sejak dicatat).');

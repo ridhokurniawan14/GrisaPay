@@ -44,6 +44,12 @@ class Kasir extends Page
 
     public ?int $studentId = null;
 
+    /** auto = otomatis (tunggakan → wajib → zigzag per bulan) | manual = kasir membagi per rincian. */
+    public string $mode = 'auto';
+
+    /** Mode manual: id rincian => nominal (teks berformat). */
+    public array $manual = [];
+
     public string $focus = '';
 
     public string $method = Payment::CASH;
@@ -113,16 +119,67 @@ class Kasir extends Page
         $this->confirmDuplicate = false;
     }
 
-    public function updatedFocus(): void
+    public function updatedMode(): void
     {
         $this->amount = '';
         $this->tendered = '';
+        $this->manual = [];
+        $this->confirmDuplicate = false;
     }
 
-    /** Pintasan jumlah: "all" = seluruh sisa menurut fokus. */
+    public function updatedManual(): void
+    {
+        $this->confirmDuplicate = false;
+    }
+
+    /** Pintasan jumlah: seluruh sisa (mode manual: semua rincian terisi penuh). */
     public function fillAll(): void
     {
+        if ($this->mode === 'manual') {
+            $this->manual = [];
+
+            foreach ($this->manualRows as $r) {
+                $this->manual[$r['id']] = (string) $r['remaining'];
+            }
+
+            return;
+        }
+
         $this->amount = (string) $this->max;
+    }
+
+    /** Mode manual: isi satu rincian dengan sisanya. */
+    public function fillRow(int $id): void
+    {
+        foreach ($this->manualRows as $r) {
+            if ($r['id'] === $id) {
+                $this->manual[$id] = (string) $r['remaining'];
+            }
+        }
+    }
+
+    /** Rincian yang masih punya sisa (untuk mode manual). @return list<array<string, mixed>> */
+    #[Computed]
+    public function manualRows(): array
+    {
+        return $this->student ? app(PaymentService::class)->outstandingDetail($this->student, null) : [];
+    }
+
+    /** Mode manual: id rincian => nominal (angka, > 0 saja). @return array<int, int> */
+    #[Computed]
+    public function manualInts(): array
+    {
+        $out = [];
+
+        foreach ($this->manual as $id => $v) {
+            $n = self::digits((string) $v);
+
+            if ($n > 0) {
+                $out[(int) $id] = $n;
+            }
+        }
+
+        return $out;
     }
 
     #[Computed]
@@ -134,15 +191,15 @@ class Kasir extends Page
             return [];
         }
 
-        $like = '%'.str_replace(['%', '_'], ['\\%', '\\_'], $term).'%';
+        $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $term) . '%';
 
         return Student::query()
-            ->where(fn ($q) => $q->where('name', 'ilike', $like)->orWhere('nisn', 'like', $like)->orWhere('nis', 'like', $like))
-            ->whereExists(fn ($q) => $q->selectRaw('1')->from('bills')->whereColumn('bills.student_id', 'students.id'))
+            ->where(fn($q) => $q->where('name', 'ilike', $like)->orWhere('nisn', 'like', $like)->orWhere('nis', 'like', $like))
+            ->whereExists(fn($q) => $q->selectRaw('1')->from('bills')->whereColumn('bills.student_id', 'students.id'))
             ->orderBy('name')
             ->limit(12)
             ->get()
-            ->map(fn (Student $s): array => [
+            ->map(fn(Student $s): array => [
                 'id' => $s->id,
                 'name' => $s->name,
                 'nisn' => $s->nisn,
@@ -182,74 +239,39 @@ class Kasir extends Page
         return $enrollment?->classroom?->name ?? '-';
     }
 
-    /**
-     * Pilihan "Dibayarkan untuk": kelompok per kategori (dan tunggakan), tiap kelompok berisi
-     * pilihan "semua" dan rincian satu per satu. Hanya yang masih punya sisa.
-     *
-     * @return list<array{label: string, all: array{value: string, label: string}, items: list<array{value: string, label: string}>}>
-     */
-    #[Computed]
-    public function focusOptions(): array
-    {
-        if (! $this->student) {
-            return [];
-        }
-
-        $rp = fn (int $n): string => 'Rp '.number_format($n, 0, ',', '.');
-        $groups = [];
-
-        foreach (app(PaymentService::class)->outstandingDetail($this->student, null) as $row) {
-            if ($row['carry']) {
-                $key = 'carry';
-                $label = 'Tunggakan sebelumnya';
-                $allValue = 'carry';
-                $itemLabel = $row['name'].' · TA '.$row['year'];
-            } elseif ($row['current']) {
-                $key = 'cat:'.$row['category_id'];
-                $label = $row['category'];
-                $allValue = $key;
-                $itemLabel = $row['name'];
-            } else {
-                continue;
-            }
-
-            $groups[$key] ??= ['label' => $label, 'all_value' => $allValue, 'total' => 0, 'items' => []];
-            $groups[$key]['total'] += $row['remaining'];
-            $groups[$key]['items'][] = ['value' => 'item:'.$row['id'], 'label' => $itemLabel.' — sisa '.$rp($row['remaining'])];
-        }
-
-        return array_values(array_map(fn (array $g): array => [
-            'label' => $g['label'],
-            'all' => ['value' => $g['all_value'], 'label' => 'Semua '.$g['label'].' — sisa '.$rp($g['total'])],
-            'items' => $g['items'],
-        ], $groups));
-    }
-
     #[Computed]
     public function max(): int
     {
-        return $this->student ? app(PaymentService::class)->outstandingTotal($this->student, $this->focus ?: null) : 0;
+        return $this->student ? app(PaymentService::class)->outstandingTotal($this->student, null) : 0;
     }
 
     #[Computed]
     public function amountInt(): int
     {
-        return self::digits($this->amount);
+        return $this->mode === 'manual' ? (int) array_sum($this->manualInts) : self::digits($this->amount);
     }
 
     #[Computed]
     public function preview(): ?array
     {
         return ($this->student && $this->amountInt > 0)
-            ? app(PaymentService::class)->preview($this->student, $this->focus ?: null, $this->amountInt)
+            ? app(PaymentService::class)->preview($this->student, null, $this->amountInt, $this->mode === 'manual' ? $this->manualInts : null)
             : null;
     }
 
     #[Computed]
     public function amountError(): ?string
     {
+        if ($this->mode === 'manual') {
+            foreach ($this->manualRows as $r) {
+                if (($this->manualInts[$r['id']] ?? 0) > $r['remaining']) {
+                    return $r['name'] . ': nominal melebihi sisa (Rp ' . number_format($r['remaining'], 0, ',', '.') . ').';
+                }
+            }
+        }
+
         if ($this->amountInt > 0 && $this->amountInt > $this->max) {
-            return 'Melebihi sisa tagihan (Rp '.number_format($this->max, 0, ',', '.').'). Kurangi jumlahnya.';
+            return 'Melebihi sisa tagihan (Rp ' . number_format($this->max, 0, ',', '.') . '). Kurangi jumlahnya.';
         }
 
         if ($this->student && $this->max === 0) {
@@ -328,7 +350,7 @@ class Kasir extends Page
                 ->label('Tutup shift')
                 ->icon('heroicon-o-lock-closed')
                 ->color('gray')
-                ->visible(fn (): bool => $this->shift !== null)
+                ->visible(fn(): bool => $this->shift !== null)
                 ->modalHeading('Tutup shift kas')
                 ->modalDescription('Hitung uang tunai di laci, lalu isi jumlahnya. Selisih terhadap catatan sistem dilaporkan ke bendahara.')
                 ->modalWidth('lg')
@@ -379,7 +401,7 @@ class Kasir extends Page
 
                     Notification::make()
                         ->color($diff === 0 ? 'success' : 'warning')
-                        ->title($diff === 0 ? 'Shift ditutup · kas cocok' : 'Shift ditutup · ada selisih Rp '.number_format(abs($diff), 0, ',', '.').($diff < 0 ? ' (kurang)' : ' (lebih)'))
+                        ->title($diff === 0 ? 'Shift ditutup · kas cocok' : 'Shift ditutup · ada selisih Rp ' . number_format(abs($diff), 0, ',', '.') . ($diff < 0 ? ' (kurang)' : ' (lebih)'))
                         ->body('Dilaporkan ke bendahara untuk ditinjau.')
                         ->duration(8000)
                         ->send();
@@ -433,7 +455,8 @@ class Kasir extends Page
         try {
             $payment = app(PaymentService::class)->record([
                 'student_id' => $this->studentId,
-                'focus' => $this->focus ?: null,
+                'mode' => $this->mode,
+                'plan' => $this->mode === 'manual' ? $this->manualInts : null,
                 'method' => $this->method,
                 'amount' => $this->amountInt,
                 'reference' => $this->reference,
@@ -452,7 +475,8 @@ class Kasir extends Page
         $this->confirmDuplicate = false;
         $this->lastPaymentId = $payment->id;
         $this->amount = $this->tendered = $this->reference = $this->note = '';
-        $this->focus = '';
+        $this->manual = [];
+        $this->mode = 'auto';
         $this->samePayer = true;
         $this->payerName = '';
 
@@ -499,15 +523,29 @@ class Kasir extends Page
     private function forgetComputed(): void
     {
         unset(
-            $this->summary, $this->max, $this->amountInt, $this->preview, $this->amountError,
-            $this->canSubmit, $this->duplicateWarning, $this->change, $this->history, $this->lastPayment, $this->student,
-            $this->shift, $this->shiftRequired, $this->shiftStats,
+            $this->summary,
+            $this->max,
+            $this->amountInt,
+            $this->manualRows,
+            $this->manualInts,
+            $this->preview,
+            $this->amountError,
+            $this->canSubmit,
+            $this->duplicateWarning,
+            $this->change,
+            $this->history,
+            $this->lastPayment,
+            $this->student,
+            $this->shift,
+            $this->shiftRequired,
+            $this->shiftStats,
         );
     }
 
     private function resetForm(): void
     {
-        $this->focus = '';
+        $this->mode = 'auto';
+        $this->manual = [];
         $this->method = Payment::CASH;
         $this->amount = $this->tendered = $this->reference = $this->note = $this->payerName = '';
         $this->samePayer = true;
