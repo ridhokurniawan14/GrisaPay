@@ -35,4 +35,6 @@ return [
         ],
     ],
 
+    'grisakad' => ['url' => env('GRISAKAD_URL')],
+
 ];

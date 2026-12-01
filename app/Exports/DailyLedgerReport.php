@@ -37,10 +37,10 @@ final class DailyLedgerReport
         $sah = $payments->where('status', Payment::PAID)->values();
         $place = CashRecap::placement($sah);
 
-        $isArrear = fn(Payment $p, $a): bool => ($a->billItem?->category?->code === FeeCategory::CARRYOVER)
+        $isArrear = fn (Payment $p, $a): bool => ($a->billItem?->category?->code === FeeCategory::CARRYOVER)
             || ($a->billItem?->bill && (int) $a->billItem->bill->academic_year_id !== (int) $p->academic_year_id);
 
-        $keyOf = fn(int $catId, string $name): string => 'f' . $catId . '_' . md5(mb_strtolower(trim($name)));
+        $keyOf = fn (int $catId, string $name): string => 'f'.$catId.'_'.md5(mb_strtolower(trim($name)));
 
         // Kolom tunggakan
         $arrearGrades = [0 => true, 11 => true, 12 => true];
@@ -77,7 +77,7 @@ final class DailyLedgerReport
         FeeComponent::query()->whereIn('academic_year_id', array_unique($years))
             ->where('fee_category_id', '!=', $cats->firstWhere('code', FeeCategory::CARRYOVER)?->id ?? 0)
             ->get()
-            ->each(fn(FeeComponent $c) => $add((int) $c->fee_category_id, $c->name, (int) $c->sort_order));
+            ->each(fn (FeeComponent $c) => $add((int) $c->fee_category_id, $c->name, (int) $c->sort_order));
 
         foreach ($sah as $p) {
             foreach ($p->allocations as $a) {
@@ -87,14 +87,14 @@ final class DailyLedgerReport
             }
         }
 
-        uasort($tariff, fn(array $x, array $y): int => $x['order'] <=> $y['order']);
+        uasort($tariff, fn (array $x, array $y): int => $x['order'] <=> $y['order']);
 
         // Susun grup
         $groups = [];
 
         foreach ($komite ? [] : [0, 10, 11, 12] as $g) {
             if (isset($arrearGrades[$g])) {
-                $groups[] = ['label' => self::ARREAR_LABELS[$g], 'columns' => [['key' => 'arrear_' . $g, 'label' => self::ARREAR_LABELS[$g], 'width' => 14]]];
+                $groups[] = ['label' => self::ARREAR_LABELS[$g], 'columns' => [['key' => 'arrear_'.$g, 'label' => self::ARREAR_LABELS[$g], 'width' => 14]]];
             }
         }
 
@@ -114,6 +114,7 @@ final class DailyLedgerReport
             foreach (self::KOMITE_COLS as $key => $label) {
                 $groups[] = ['label' => $label, 'columns' => [['key' => $key, 'label' => $label, 'width' => 16]]];
             }
+            $groups[] = ['label' => 'Total', 'columns' => [['key' => 'k_total', 'label' => 'Total', 'width' => 16]]];
         }
 
         // Rincian untuk laporan komite: PSM, Pengembangan (menurut kategori) serta Kesiswaan, PKL, UKK (menurut nama rincian).
@@ -160,7 +161,7 @@ final class DailyLedgerReport
                     }
                 } else {
                     $key = $arrear
-                        ? 'arrear_' . $grade
+                        ? 'arrear_'.$grade
                         : $keyOf((int) ($a->billItem?->fee_category_id ?? 0), (string) ($a->billItem?->name ?? ''));
 
                     if (! isset($known[$key])) {
@@ -182,7 +183,7 @@ final class DailyLedgerReport
 
         if ($komite) {
             // Tanggal yang pembayarannya seluruhnya tunggakan/rincian lain tidak masuk laporan komite.
-            $days = array_filter($days, fn(array $byGrade): bool => array_sum(array_map(fn(array $cells): int => (int) array_sum($cells), $byGrade)) > 0);
+            $days = array_filter($days, fn (array $byGrade): bool => array_sum(array_map(fn (array $cells): int => (int) array_sum($cells), $byGrade)) > 0);
         }
 
         ksort($days);
@@ -193,6 +194,10 @@ final class DailyLedgerReport
 
             foreach (self::CLASS_ROWS as $grade => $label) {
                 $row = ['date' => $first ? date('d/m/Y', strtotime($date)) : '', 'note' => $label] + ($byGrade[$grade] ?? []);
+
+                if ($komite) {
+                    $row['k_total'] = (int) array_sum(array_map(fn (string $k): int => (int) ($row[$k] ?? 0), array_keys(self::KOMITE_COLS)));
+                }
 
                 if ($first) {
                     $row['_span'] = count(self::CLASS_ROWS);
@@ -213,7 +218,7 @@ final class DailyLedgerReport
 
         return new GroupedReport(
             title: $komite ? 'Laporan Penerimaan untuk Komite' : 'Buku Penerimaan Harian',
-            filename: ($komite ? 'laporan-komite-' : 'buku-penerimaan-harian-') . $stamp,
+            filename: ($komite ? 'laporan-komite-' : 'buku-penerimaan-harian-').$stamp,
             subtitle: $subtitle,
             lead: array_values(array_filter([
                 ['key' => 'date', 'label' => 'Tanggal', 'type' => 'text', 'width' => 12, 'align' => 'center'],

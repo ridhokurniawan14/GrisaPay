@@ -66,7 +66,7 @@ final class ClassBillSheet
         foreach ($classrooms->sortBy('name')->values() as $i => $class) {
             $ws = $i === 0 ? $book->getActiveSheet() : $book->createSheet();
             $title = mb_substr(preg_replace('/[\\\\\/?*\[\]:]/', '', (string) $class->name) ?: 'Kelas', 0, 31);
-            $title = isset($used[$title]) ? mb_substr($title, 0, 28).'-'.($i + 1) : $title;
+            $title = isset($used[$title]) ? mb_substr($title, 0, 28) . '-' . ($i + 1) : $title;
             $used[$title] = true;
             $ws->setTitle($title);
 
@@ -85,16 +85,16 @@ final class ClassBillSheet
     private static function sheet($ws, Classroom $class, AcademicYear $year, ?string $homeroomOverride): void
     {
         $brand = ReportBrand::get();
-        $primary = 'FF'.strtoupper(ltrim($brand['color'], '#'));
-        $onPrimary = 'FF'.strtoupper(ltrim(ReportBrand::textOn($brand['color']), '#'));
+        $primary = 'FF' . strtoupper(ltrim($brand['color'], '#'));
+        $onPrimary = 'FF' . strtoupper(ltrim(ReportBrand::textOn($brand['color']), '#'));
         $center = Alignment::HORIZONTAL_CENTER;
 
         // ---- data
         $enrollments = StudentEnrollment::query()
             ->where('classroom_id', $class->id)->where('academic_year_id', $year->id)->where('status', 'aktif')
             ->with('student')->get()
-            ->filter(fn ($e) => $e->student !== null)
-            ->sortBy(fn ($e) => mb_strtolower($e->student->name))->values();
+            ->filter(fn($e) => $e->student !== null)
+            ->sortBy(fn($e) => mb_strtolower($e->student->name))->values();
 
         $cats = FeeCategory::query()->where('is_active', true)->where('code', '!=', FeeCategory::CARRYOVER)->orderBy('sort_order')->get();
 
@@ -108,7 +108,7 @@ final class ClassBillSheet
             $s = $e->student;
             $summary = BillSummary::forStudent($s, $year);
             $byLabel = collect($summary['rows'])->keyBy('label');
-            $current = collect($summary['rows'])->reject(fn (array $r): bool => $r['label'] === self::CARRY);
+            $current = collect($summary['rows'])->reject(fn(array $r): bool => $r['label'] === self::CARRY);
 
             foreach ($current as $r) {
                 if ((int) $r['bill'] > 0) {
@@ -123,14 +123,14 @@ final class ClassBillSheet
             $people[] = [
                 'name' => $s->name,
                 'carry' => (int) ($byLabel[self::CARRY]['remaining'] ?? 0),
-                'bills' => $current->mapWithKeys(fn (array $r): array => [$r['label'] => (int) $r['bill']])->all(),
+                'bills' => $current->mapWithKeys(fn(array $r): array => [$r['label'] => (int) $r['bill']])->all(),
                 'discount' => (int) $current->sum('discount'),
                 'paid_current' => (int) $current->sum('paid'),
                 'payments' => $payments,
             ];
         }
 
-        $catLabels = $cats->pluck('receipt_label')->filter(fn ($l) => isset($usedLabels[$l]))->values()->all();
+        $catLabels = $cats->pluck('receipt_label')->filter(fn($l) => isset($usedLabels[$l]))->values()->all();
 
         // ---- kolom
         $firstNum = 3;
@@ -139,8 +139,8 @@ final class ClassBillSheet
         $colDiscount = $firstCat + count($catLabels);
         $colTotal = $colDiscount + 1;
         $firstMonth = $colTotal + 1;
-        $colSisa = $firstMonth + 12;
-        $L = fn (int $c): string => Coordinate::stringFromColumnIndex($c);
+        $colSisa = $firstMonth + 24; // tiap bulan 2 kolom: tanggal | nominal
+        $L = fn(int $c): string => Coordinate::stringFromColumnIndex($c);
         $last = $L($colSisa);
 
         // ---- kop
@@ -155,7 +155,7 @@ final class ClassBillSheet
         $ws->getStyle('A2')->getFont()->setSize(10)->getColor()->setARGB('FF4B5563');
         $ws->getStyle('A2')->getAlignment()->setHorizontal($center);
 
-        $ws->setCellValue('A3', $brand['phone'] !== '' ? 'Telp. '.$brand['phone'] : ' ');
+        $ws->setCellValue('A3', $brand['phone'] !== '' ? 'Telp. ' . $brand['phone'] : ' ');
         $ws->mergeCells("A3:{$last}3");
         $ws->getStyle('A3')->getFont()->setSize(9)->getColor()->setARGB('FF6B7280');
         $ws->getStyle('A3')->getAlignment()->setHorizontal($center);
@@ -171,13 +171,13 @@ final class ClassBillSheet
         $ws->getStyle('A5')->getAlignment()->setHorizontal($center)->setVertical(Alignment::VERTICAL_CENTER);
         $ws->getRowDimension(5)->setRowHeight(26);
 
-        $ws->setCellValue('A6', 'TAHUN PELAJARAN '.str_replace('/', '-', (string) $year->code));
+        $ws->setCellValue('A6', 'TAHUN PELAJARAN ' . str_replace('/', '-', (string) $year->code));
         $ws->mergeCells("A6:{$last}6");
         $ws->getStyle('A6')->getFont()->setBold(true)->setSize(11);
         $ws->getStyle('A6')->getAlignment()->setHorizontal($center);
 
         $homeroom = trim((string) ($homeroomOverride ?: ($class->homeroom_name ?? '')));
-        $ws->setCellValue('A7', 'KELAS : '.$class->name.'   |   WALI KELAS : '.($homeroom !== '' ? mb_strtoupper($homeroom) : '..............................'));
+        $ws->setCellValue('A7', 'KELAS : ' . $class->name . '   |   WALI KELAS : ' . ($homeroom !== '' ? mb_strtoupper($homeroom) : '..............................'));
         $ws->mergeCells("A7:{$last}7");
         $ws->getStyle("A7:{$last}7")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFF3F4F6');
         $ws->getStyle('A7')->getFont()->setBold(true)->setSize(11);
@@ -198,15 +198,16 @@ final class ClassBillSheet
         }
 
         foreach ($heads as $c => $text) {
-            $ws->setCellValue($L($c).$h1, $text);
-            $ws->mergeCells($L($c).$h1.':'.$L($c).$h2);
+            $ws->setCellValue($L($c) . $h1, $text);
+            $ws->mergeCells($L($c) . $h1 . ':' . $L($c) . $h2);
         }
 
-        $ws->setCellValue($L($firstMonth).$h1, 'RIWAYAT PEMBAYARAN');
-        $ws->mergeCells($L($firstMonth).$h1.':'.$L($firstMonth + 11).$h1);
+        $ws->setCellValue($L($firstMonth) . $h1, 'RIWAYAT PEMBAYARAN');
+        $ws->mergeCells($L($firstMonth) . $h1 . ':' . $L($firstMonth + 23) . $h1);
 
         foreach (self::MONTHS as $m => $name) {
-            $ws->setCellValue($L($firstMonth + $m).$h2, $name);
+            $ws->setCellValue($L($firstMonth + 2 * $m) . $h2, $name);
+            $ws->mergeCells($L($firstMonth + 2 * $m) . $h2 . ':' . $L($firstMonth + 2 * $m + 1) . $h2);
         }
 
         $head = $ws->getStyle("A{$h1}:{$last}{$h2}");
@@ -226,32 +227,37 @@ final class ClassBillSheet
             $ws->setCellValue("B{$row}", $p['name']);
 
             if ($colCarry !== null) {
-                $ws->setCellValue($L($colCarry).$row, $p['carry'] ?: null);
+                $ws->setCellValue($L($colCarry) . $row, $p['carry'] ?: null);
             }
 
             foreach ($catLabels as $k => $label) {
-                $ws->setCellValue($L($firstCat + $k).$row, ($p['bills'][$label] ?? 0) ?: null);
+                $ws->setCellValue($L($firstCat + $k) . $row, ($p['bills'][$label] ?? 0) ?: null);
             }
 
-            $ws->setCellValue($L($colDiscount).$row, $p['discount'] ?: null);
+            $ws->setCellValue($L($colDiscount) . $row, $p['discount'] ?: null);
 
             $from = $L($firstNum);
             $to = $L($colDiscount - 1);
-            $ws->setCellValue($L($colTotal).$row, "=SUM({$from}{$row}:{$to}{$row})-N({$L($colDiscount)}{$row})");
+            $ws->setCellValue($L($colTotal) . $row, "=SUM({$from}{$row}:{$to}{$row})-N({$L($colDiscount)}{$row})");
 
             $maxLines = 1;
-            $byMonth = [];
+            $dates = [];
+            $amounts = [];
 
             foreach ($p['payments'] as $pay) {
-                $byMonth[(int) $pay->paid_at->format('n') - 1][] = $pay->paid_at->format('d/m/y').' = '.number_format((int) $pay->amount, 0, ',', '.');
+                $m = (int) $pay->paid_at->format('n') - 1;
+                $dates[$m][] = $pay->paid_at->format('d/m/y');
+                $amounts[$m][] = '= ' . number_format((int) $pay->amount, 0, ',', '.');
             }
 
-            foreach ($byMonth as $m => $lines) {
-                $ws->setCellValue($L($firstMonth + $m).$row, implode("\n", $lines));
+            foreach ($dates as $m => $lines) {
+                $ws->setCellValue($L($firstMonth + 2 * $m) . $row, implode("\n", $lines));
+                // Diawali "=" → harus dipaksa teks, kalau tidak dibaca sebagai rumus (#NAME? / 500).
+                $ws->setCellValueExplicit($L($firstMonth + 2 * $m + 1) . $row, implode("\n", $amounts[$m]), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
                 $maxLines = max($maxLines, count($lines));
             }
 
-            $ws->setCellValue($L($colSisa).$row, '='.$L($colTotal).$row.($p['paid_current'] > 0 ? '-'.$p['paid_current'] : ''));
+            $ws->setCellValue($L($colSisa) . $row, '=' . $L($colTotal) . $row . ($p['paid_current'] > 0 ? '-' . $p['paid_current'] : ''));
             $ws->getRowDimension($row)->setRowHeight(max(18, 15 * $maxLines));
 
             if ($n % 2 === 1) {
@@ -267,9 +273,9 @@ final class ClassBillSheet
         if ($people !== []) {
             $ws->setCellValue("B{$row}", 'JUMLAH');
             for ($c = $firstNum; $c <= $colTotal; $c++) {
-                $ws->setCellValue($L($c).$row, "=SUM({$L($c)}{$first}:{$L($c)}{$lastData})");
+                $ws->setCellValue($L($c) . $row, "=SUM({$L($c)}{$first}:{$L($c)}{$lastData})");
             }
-            $ws->setCellValue($L($colSisa).$row, "=SUM({$L($colSisa)}{$first}:{$L($colSisa)}{$lastData})");
+            $ws->setCellValue($L($colSisa) . $row, "=SUM({$L($colSisa)}{$first}:{$L($colSisa)}{$lastData})");
             $ws->getStyle("A{$row}:{$last}{$row}")->getFont()->setBold(true);
             $ws->getStyle("A{$row}:{$last}{$row}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFE5E7EB');
             $lastData = $row;
@@ -279,15 +285,16 @@ final class ClassBillSheet
         // ---- gaya isi
         $ws->getStyle("A{$first}:{$last}{$lastData}")->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->getColor()->setARGB('FF9CA3AF');
         $ws->getStyle("A{$first}:A{$lastData}")->getAlignment()->setHorizontal($center);
-        $ws->getStyle($L($firstNum).$first.':'.$L($colTotal).$lastData)->getNumberFormat()->setFormatCode(self::MONEY);
-        $ws->getStyle($L($colSisa).$first.':'.$L($colSisa).$lastData)->getNumberFormat()->setFormatCode(self::MONEY);
-        $ws->getStyle($L($colTotal).$first.':'.$L($colTotal).$lastData)->getFont()->setBold(true);
-        $ws->getStyle($L($colSisa).$first.':'.$L($colSisa).$lastData)->getFont()->setBold(true);
-        $ws->getStyle($L($firstMonth).$first.':'.$L($firstMonth + 11).$lastData)->getAlignment()->setWrapText(true)->setVertical(Alignment::VERTICAL_TOP);
-        $ws->getStyle("B{$first}:B{$lastData}")->getAlignment()->setVertical(Alignment::VERTICAL_TOP);
+        $ws->getStyle($L($firstNum) . $first . ':' . $L($colTotal) . $lastData)->getNumberFormat()->setFormatCode(self::MONEY);
+        $ws->getStyle($L($colSisa) . $first . ':' . $L($colSisa) . $lastData)->getNumberFormat()->setFormatCode(self::MONEY);
+        $ws->getStyle($L($colTotal) . $first . ':' . $L($colTotal) . $lastData)->getFont()->setBold(true);
+        $ws->getStyle($L($colSisa) . $first . ':' . $L($colSisa) . $lastData)->getFont()->setBold(true);
+        $ws->getStyle($L($firstMonth) . $first . ':' . $L($firstMonth + 23) . $lastData)->getAlignment()->setWrapText(true);
+        // Semua isi rata tengah secara vertikal (nama, nominal, riwayat pembayaran).
+        $ws->getStyle("A{$first}:{$last}{$lastData}")->getAlignment()->setVertical(Alignment::VERTICAL_CENTER);
 
-        $ws->setCellValue('A'.($row + 1), 'Catatan: TOTAL TAGIHAN = '.($hasCarry ? 'tunggakan + ' : '').'tagihan tahun ini − diskon. SISA TAGIHAN = TOTAL − pembayaran untuk tagihan tahun ini.');
-        $ws->getStyle('A'.($row + 1))->getFont()->setItalic(true)->setSize(9)->getColor()->setARGB('FF6B7280');
+        $ws->setCellValue('A' . ($row + 1), 'Catatan: TOTAL TAGIHAN = ' . ($hasCarry ? 'tunggakan + ' : '') . 'tagihan tahun ini − diskon. SISA TAGIHAN = TOTAL − pembayaran untuk tagihan tahun ini.');
+        $ws->getStyle('A' . ($row + 1))->getFont()->setItalic(true)->setSize(9)->getColor()->setARGB('FF6B7280');
 
         // ---- lebar kolom, cetak
         $ws->getColumnDimension('A')->setWidth(5);
@@ -297,17 +304,17 @@ final class ClassBillSheet
             $ws->getColumnDimension($L($c))->setWidth(15);
         }
 
-        for ($c = $firstMonth; $c < $firstMonth + 12; $c++) {
-            $ws->getColumnDimension($L($c))->setWidth(18);
+        for ($c = $firstMonth; $c < $firstMonth + 24; $c++) {
+            $ws->getColumnDimension($L($c))->setWidth(($c - $firstMonth) % 2 === 0 ? 10 : 12);
         }
 
         $ws->getColumnDimension($L($colSisa))->setWidth(16);
-        $ws->freezePane('C'.($h2 + 1));
+        $ws->freezePane('C' . ($h2 + 1));
         $ws->setShowGridlines(false);
         $ws->getPageSetup()->setOrientation(PageSetup::ORIENTATION_LANDSCAPE)->setPaperSize(PageSetup::PAPERSIZE_A4)->setFitToPage(true)->setFitToWidth(1)->setFitToHeight(0);
         $ws->getPageSetup()->setRowsToRepeatAtTopByStartAndEnd($h1, $h2);
         $ws->getPageMargins()->setTop(0.5)->setBottom(0.6)->setLeft(0.4)->setRight(0.4);
-        $ws->getHeaderFooter()->setOddFooter('&L&8'.$brand['name'].'&R&8Halaman &P dari &N');
+        $ws->getHeaderFooter()->setOddFooter('&L&8' . $brand['name'] . '&R&8Halaman &P dari &N');
     }
 
     /** Logo sekolah di kiri kop (dilewati bila tidak ada logo / ekstensi GD tidak tersedia). */

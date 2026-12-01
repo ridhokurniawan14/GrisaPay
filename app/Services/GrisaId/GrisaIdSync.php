@@ -85,7 +85,7 @@ final class GrisaIdSync
             $studentRows = array_map(fn(array $student): array => GrisaIdMapper::student($student, $now), $students);
 
             foreach (array_chunk($studentRows, self::CHUNK) as $chunk) {
-                Student::upsert($chunk, ['grisaid_id'], ['nisn', 'nis', 'name', 'gender', 'phone', 'entry_year', 'status', 'grisaid_updated_at', 'grisaid_deleted_at', 'updated_at']);
+                Student::upsert($chunk, ['grisaid_id'], ['nisn', 'nis', 'name', 'gender', 'phone', 'birth_date', 'entry_year', 'status', 'grisaid_updated_at', 'grisaid_deleted_at', 'updated_at']);
             }
 
             $studentIds = [];

@@ -18,7 +18,7 @@ Route::prefix('v1')->group(function () {
         Route::get('students/{ref}/bills', [BillStatusController::class, 'student']);
         Route::get('students/{ref}/payments', [BillStatusController::class, 'studentPayments']);
         Route::get('classes/{uuid}/bills', [BillStatusController::class, 'classroom']);
-        Route::get('classes/{uuid}/bill-sheet', [\App\Http\Controllers\Api\V1\BillSheetController::class, 'show']);
+        // Route::get('classes/{uuid}/bill-sheet', [\App\Http\Controllers\Api\V1\BillSheetController::class, 'show']);
         Route::get('me/bills', [BillStatusController::class, 'myBills']);         // siswa
         Route::get('me/payments', [BillStatusController::class, 'myPayments']);   // siswa
         Route::get('me/classes', [BillStatusController::class, 'myClasses']);     // wali kelas

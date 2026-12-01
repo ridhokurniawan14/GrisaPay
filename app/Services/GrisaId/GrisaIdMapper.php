@@ -81,6 +81,7 @@ final class GrisaIdMapper
             'name' => (string) $student['name'],
             'gender' => (string) $student['gender'],
             'phone' => self::nullable($student['phone'] ?? null),
+            'birth_date' => self::date($student['birth_date'] ?? null),
             'entry_year' => (int) $student['entry_year'],
             'status' => (string) $student['status'],
             'grisaid_updated_at' => self::time($student['updated_at'] ?? null),
@@ -180,6 +181,18 @@ final class GrisaIdMapper
         }
 
         return [$replace, $rows];
+    }
+
+    /** Tanggal "Y-m-d" yang valid, selain itu null. */
+    private static function date(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $d = DateTimeImmutable::createFromFormat('!Y-m-d', substr(trim($value), 0, 10));
+
+        return $d !== false && $d->format('Y-m-d') === substr(trim($value), 0, 10) ? $d->format('Y-m-d') : null;
     }
 
     private static function nullable(mixed $value): ?string

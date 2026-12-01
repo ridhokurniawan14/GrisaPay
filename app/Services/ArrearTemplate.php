@@ -50,6 +50,7 @@ final class ArrearTemplate
             ['1. Satu baris = satu tunggakan. Satu siswa boleh punya banyak baris.'],
             ['2. NISN wajib. Siswa (termasuk alumni) harus sudah ada di data siswa GrisaPay (sinkron dari GrisaID).'],
             ['3. Tahun Ajaran wajib, format 2025/2026. Tahun ajaran itu harus sudah ada (sinkron dari GrisaID).'],
+            ['   ALUMNI: isi Tahun Ajaran terakhir ia bersekolah (lulus 2020 → 2019/2020). Tidak perlu membuat tarif/tagihan dulu; tagihan dibuat otomatis saat berkas diunggah.'],
             ['4. Kategori boleh kosong. Bila diisi: Personal, Insidental, Pengembangan, atau PSM. Kosong = masuk sebagai Tunggakan umum.'],
             ['5. Keterangan boleh kosong (mis. "Kekurangan semester genap").'],
             ['6. Jumlah wajib, angka rupiah tanpa desimal (boleh 500000 atau 500.000).'],
