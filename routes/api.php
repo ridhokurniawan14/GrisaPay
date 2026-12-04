@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\V1\BillStatusController;
 use App\Http\Middleware\ResolveBillActor;
 use App\Http\Controllers\Api\V1\BrandingController;
+use App\Http\Controllers\Api\V1\ReminderController;
 
 Route::get('/user', function (Request $request) {
     return $request->user();
@@ -22,5 +23,6 @@ Route::prefix('v1')->group(function () {
         Route::get('me/bills', [BillStatusController::class, 'myBills']);         // siswa
         Route::get('me/payments', [BillStatusController::class, 'myPayments']);   // siswa
         Route::get('me/classes', [BillStatusController::class, 'myClasses']);     // wali kelas
+        Route::get('me/reminder', [ReminderController::class, 'show']);
     });
 });
